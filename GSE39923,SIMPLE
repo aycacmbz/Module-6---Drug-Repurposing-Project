@@ -1,0 +1,39 @@
+# Download the three GEO files once
+base <- "https://ftp.ncbi.nlm.nih.gov/geo/"
+study <- paste0(base, "series/GSE39nnn/GSE39923/")
+full <- "GSE39923_complete_dataset.txt.gz"
+geo <- "GSE39923_series_matrix.txt.gz"
+platform <- "GPL570.annot.gz"
+if (!file.exists(full)) download.file(paste0(study, "suppl/", full), full, mode = "wb")
+if (!file.exists(geo)) download.file(paste0(study, "matrix/", geo), geo, mode = "wb")
+if (!file.exists(platform))
+  download.file(paste0(base, "platforms/GPLnnn/GPL570/annot/", platform), platform, mode = "wb")
+
+# Complete expression matrix: sample titles are on line 6
+titles <- readLines(full, n = 6)[6]
+ex <- as.matrix(read.delim(full, skip = 6, row.names = 1,
+                           colClasses = c("character", rep("numeric", 203))))
+colnames(ex) <- trimws(strsplit(titles, "\t")[[1]][-1])
+cat("Probe sets and arrays:", dim(ex), "\nMissing values:", sum(is.na(ex)), "\n")
+
+# Match the available tissue labels to the 203 arrays
+meta <- readLines(geo, n = 200)
+fields <- grep("^!Sample_(title|geo_accession|characteristics_ch1)\t", meta, value = TRUE)
+labels <- t(read.delim(text = fields, header = FALSE, row.names = 1))
+i <- match(colnames(ex), labels[, "!Sample_title"])
+pd <- data.frame(title = colnames(ex), gsm = labels[i, "!Sample_geo_accession"],
+                 tissue = labels[i, "!Sample_characteristics_ch1"], row.names = colnames(ex))
+pd$gsm[is.na(i)] <- sub("_[12]$", "", pd$title[is.na(i)])
+print(table(pd$tissue, useNA = "ifany"))  # NA = tissue still to verify
+
+boxplot(ex, outline = FALSE, xaxt = "n", xlab = "203 arrays", ylab = "Log2 expression")
+
+# Match GPL570 annotations to the expression rows
+begin <- which(readLines(platform, n = 50) == "!platform_table_begin")
+gpl <- read.delim(platform, skip = begin, nrows = nrow(ex), quote = "",
+                  colClasses = c(rep("character", 4), rep("NULL", 17)))
+fd <- gpl[match(rownames(ex), gpl$ID), c("ID", "Gene.symbol", "Gene.title", "Gene.ID")]
+rownames(fd) <- fd$ID
+stopifnot(identical(fd$ID, rownames(ex)))
+cat("Probe sets with a gene symbol:", sum(nzchar(fd$Gene.symbol)), "\n")
+write.csv(fd, "GPL570_probe_annotation.csv", row.names = FALSE)
